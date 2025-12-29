@@ -1,0 +1,18 @@
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# Nix
+result
+result-*
+
+# direnv
+.direnv/
+
+# Editor cruft
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
