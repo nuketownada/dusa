@@ -10,9 +10,13 @@
  */
 
 #include <WiFi.h>
+#include "config.h"
+#if MQTT_USE_TLS
+#include <WiFiClientSecure.h>
+#endif
+#include <ESPmDNS.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
-#include "config.h"
 
 // ============================================================================
 // Data Structures
@@ -64,7 +68,11 @@ const int TANK_COUNT = sizeof(tanks) / sizeof(tanks[0]);
 // Global State
 // ============================================================================
 
+#if MQTT_USE_TLS
+WiFiClientSecure wifiClient;
+#else
 WiFiClient wifiClient;
+#endif
 PubSubClient mqttClient(wifiClient);
 
 TankState tankStates[TANK_COUNT];
@@ -72,6 +80,8 @@ DeviceState deviceState = STATE_INIT;
 
 char portalId[32] = "";
 bool allTanksRegistered = false;
+int vrefADC = 0;  // Voltage reference reading from 5V rail
+IPAddress mqttServerIP;
 
 // Timing
 unsigned long lastReadTime = 0;
@@ -173,6 +183,7 @@ void adcSetup() {
     for (int i = 0; i < TANK_COUNT; i++) {
         pinMode(tanks[i].pin, INPUT);
     }
+    pinMode(PIN_VREF, INPUT);
 }
 
 int readADCAverage(uint8_t pin) {
@@ -184,24 +195,34 @@ int readADCAverage(uint8_t pin) {
     return sum / ADC_SAMPLES;
 }
 
+// Convert ADC to level percentage
+// Signal is INVERTED: higher ADC = emptier tank
+// Thresholds calculated dynamically from voltage reference
 int adcToLevel(int adcValue, int probeCount) {
-    if (adcValue < NOISE_MARGIN) {
-        return 0;  // Empty
+    if (vrefADC == 0) return 0;  // Not calibrated yet
+    
+    if (probeCount == 3) {
+        // Thresholds as ratio of reference voltage
+        int thresh0  = (vrefADC * THRESH_0_RATIO) / 1000;
+        int thresh33 = (vrefADC * THRESH_33_RATIO) / 1000;
+        int thresh66 = (vrefADC * THRESH_66_RATIO) / 1000;
+        
+        if (adcValue > thresh0)  return 0;
+        if (adcValue > thresh33) return 33;
+        if (adcValue > thresh66) return 66;
+        return 100;
     }
     
-    // Calculate which probe level we're at with rounding
-    int probeLevel = (adcValue + (COUNTS_PER_PROBE / 2)) / COUNTS_PER_PROBE;
-    
-    // Clamp to valid range
-    if (probeLevel > probeCount) {
-        probeLevel = probeCount;
-    }
-    
-    // Convert to percentage
-    return (probeLevel * 100) / probeCount;
+    // Fallback: linear interpolation
+    int adcFull = (vrefADC * FULL_RATIO) / 1000;
+    int level = (vrefADC - adcValue) * 100 / (vrefADC - adcFull);
+    return constrain(level, 0, 100);
 }
 
 void readAllTanks() {
+    // Read voltage reference first (5V through same divider, no sensor)
+    vrefADC = readADCAverage(PIN_VREF);
+    
     for (int i = 0; i < TANK_COUNT; i++) {
         tankStates[i].rawADC = readADCAverage(tanks[i].pin);
         tankStates[i].level = adcToLevel(tankStates[i].rawADC, tanks[i].probeCount);
@@ -239,6 +260,24 @@ bool wifiIsConnected() {
     return WiFi.status() == WL_CONNECTED;
 }
 
+bool resolveMqttServer() {
+    // Check if MQTT_SERVER is already an IP address
+    if (mqttServerIP.fromString(MQTT_SERVER)) {
+        DEBUG_PRINTF("MQTT server is IP: %s\n", mqttServerIP.toString().c_str());
+        return true;
+    }
+    
+    // Resolve hostname (handles .local mDNS names)
+    DEBUG_PRINTF("Resolving %s...\n", MQTT_SERVER);
+    if (WiFi.hostByName(MQTT_SERVER, mqttServerIP)) {
+        DEBUG_PRINTF("Resolved %s to %s\n", MQTT_SERVER, mqttServerIP.toString().c_str());
+        return true;
+    }
+    
+    DEBUG_PRINTF("Failed to resolve %s\n", MQTT_SERVER);
+    return false;
+}
+
 // ============================================================================
 // MQTT Functions
 // ============================================================================
@@ -246,7 +285,10 @@ bool wifiIsConnected() {
 void mqttCallback(char* topic, byte* payload, unsigned int length);
 
 void mqttSetup() {
-    mqttClient.setServer(MQTT_SERVER, MQTT_PORT);
+    #if MQTT_USE_TLS
+    // Skip certificate verification for self-signed certs
+    wifiClient.setInsecure();
+    #endif
     mqttClient.setCallback(mqttCallback);
     mqttClient.setBufferSize(512);  // Increase for JSON payloads
 }
@@ -274,13 +316,13 @@ bool mqttConnect() {
     }
     lastMQTTAttempt = now;
     
-    DEBUG_PRINTF("Connecting to MQTT: %s:%d\n", MQTT_SERVER, MQTT_PORT);
+    DEBUG_PRINTF("Connecting to MQTT: %s:%d\n", mqttServerIP.toString().c_str(), MQTT_PORT);
     
     // Build last will message
     String willTopic = String("device/") + CLIENT_ID + "/Status";
     String willPayload = buildLastWillPayload();
     
-    if (mqttClient.connect(CLIENT_ID, willTopic.c_str(), 0, false, willPayload.c_str())) {
+    if (mqttClient.connect(CLIENT_ID, MQTT_USER, MQTT_PASS, willTopic.c_str(), 0, false, willPayload.c_str())) {
         DEBUG_PRINTLN("MQTT connected");
         
         // Subscribe to DBus response topic
@@ -465,7 +507,15 @@ void runStateMachine() {
         case STATE_WIFI_CONNECT:
             if (wifiIsConnected()) {
                 DEBUG_PRINTF("WiFi connected, IP: %s\n", WiFi.localIP().toString().c_str());
-                changeState(STATE_MQTT_CONNECT);
+                
+                // Resolve MQTT server hostname (supports mDNS .local names)
+                if (resolveMqttServer()) {
+                    mqttClient.setServer(mqttServerIP, MQTT_PORT);
+                    changeState(STATE_MQTT_CONNECT);
+                } else {
+                    // Resolution failed, will retry on next loop
+                    DEBUG_PRINTLN("MQTT server resolution failed, retrying...");
+                }
             } else {
                 wifiConnect();
                 // Timeout check
@@ -546,12 +596,18 @@ void processSerialCommand(String cmd) {
     
     if (cmd == "RAW") {
         Serial.println("\n--- Raw ADC Readings ---");
+        int ref = readADCAverage(PIN_VREF);
+        Serial.printf("Reference (5V): ADC=%d\n", ref);
+        Serial.printf("Thresholds: 0%%=%d, 33%%=%d, 66%%=%d\n",
+            (ref * THRESH_0_RATIO) / 1000,
+            (ref * THRESH_33_RATIO) / 1000,
+            (ref * THRESH_66_RATIO) / 1000);
+        Serial.println("(Inverted: higher ADC = emptier)");
         for (int i = 0; i < TANK_COUNT; i++) {
             int raw = readADCAverage(tanks[i].pin);
-            float voltage = (raw * ADC_VREF) / ADC_MAX;
-            float current = voltage / SENSE_RESISTOR * 1000.0f;  // mA
-            Serial.printf("%s: ADC=%d  V=%.3f  I=%.2fmA\n", 
-                         tanks[i].name, raw, voltage, current);
+            int level = adcToLevel(raw, tanks[i].probeCount);
+            Serial.printf("%s: ADC=%d  Level=%d%%\n",
+                         tanks[i].name, raw, level);
         }
     }
     else if (cmd == "STATUS") {
@@ -562,6 +618,7 @@ void processSerialCommand(String cmd) {
                      WiFi.localIP().toString().c_str());
         Serial.printf("MQTT: %s\n", mqttClient.connected() ? "Connected" : "Disconnected");
         Serial.printf("Portal ID: %s\n", portalId);
+        Serial.printf("Vref ADC: %d\n", vrefADC);
         Serial.println("\nTanks:");
         for (int i = 0; i < TANK_COUNT; i++) {
             Serial.printf("  %s: %d%% (ADC=%d, registered=%s, instance=%d)\n",
@@ -666,8 +723,8 @@ void loop() {
         #if ENABLE_SERIAL_DEBUG
         // Log readings periodically
         for (int i = 0; i < TANK_COUNT; i++) {
-            DEBUG_PRINTF("%s: %d%% (ADC=%d)\n", 
-                        tanks[i].name, tankStates[i].level, tankStates[i].rawADC);
+            DEBUG_PRINTF("%s: %d%% (ADC=%d, vref=%d)\n", 
+                        tanks[i].name, tankStates[i].level, tankStates[i].rawADC, vrefADC);
         }
         #endif
     }

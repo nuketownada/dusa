@@ -1,3 +1,5 @@
+# Secrets
+include/secrets.h
 # PlatformIO
 .pio/
 .pioenvs/
