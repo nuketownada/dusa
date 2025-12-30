@@ -5,7 +5,7 @@ Arduino firmware for Seeed XIAO ESP32-S3 that reads Precision Circuits Digi-Leve
 ## Hardware Requirements
 
 - Seeed Studio XIAO ESP32-S3
-- 3× 100Ω resistors (1/4W) — series current sense
+- 3× 47Ω resistors (1/4W) — series current sense
 - 4× 6.8kΩ resistors (1/4W) — voltage divider upper
 - 4× 10kΩ resistors (1/4W) — voltage divider lower
 - Enclosure (weather-resistant if installing in bay)
@@ -13,7 +13,7 @@ Arduino firmware for Seeed XIAO ESP32-S3 that reads Precision Circuits Digi-Leve
 
 ## Wiring
 
-Each tank sensor uses a 100Ω series resistor to create a voltage drop proportional to current, then a 6.8k/10k divider to scale the signal for the 3.3V ADC. An additional divider on A2 measures the 5V rail as a reference for dynamic threshold calculation.
+Each tank sensor uses a 47Ω series resistor to create a voltage drop proportional to current, then a 6.8k/10k divider to scale the signal for the 3.3V ADC. An additional divider on A2 measures the 5V rail as a reference for dynamic threshold calculation.
 
 ```
                               ┌─────────────────┐
@@ -21,7 +21,7 @@ Each tank sensor uses a 100Ω series resistor to create a voltage drop proportio
                               │                 │
 ┌─── Fresh Tank ──┐           │                 │
 │                 │           │                 │
-│  5V ──100Ω──┬── Sensors ── GND               │
+│  5V ──47Ω──┬── Sensors ── GND               │
 │             │               │                 │
 │             ├── 6.8k ───────┤ A0              │
 │             │               │                 │
@@ -30,7 +30,7 @@ Each tank sensor uses a 100Ω series resistor to create a voltage drop proportio
                               │                 │
 ┌─── Grey Tank ───┐           │                 │
 │                 │           │                 │
-│  5V ──100Ω──┬── Sensors ── GND               │
+│  5V ──47Ω──┬── Sensors ── GND               │
 │             │               │                 │
 │             ├── 6.8k ───────┤ A1              │
 │             │               │                 │
@@ -48,7 +48,7 @@ Each tank sensor uses a 100Ω series resistor to create a voltage drop proportio
                               │                 │
 ┌─── Black Tank ──┐           │                 │
 │                 │           │                 │
-│  5V ──100Ω──┬── Sensors ── GND               │
+│  5V ──47Ω──┬── Sensors ── GND               │
 │             │               │                 │
 │             ├── 6.8k ───────┤ A3              │
 │             │               │                 │
@@ -66,7 +66,7 @@ Note: Avoid A2 (GPIO3) for sensors — it's a strapping pin that can
 ```
     Panel 5V
         │
-      100Ω (series, creates voltage drop)
+      47Ω (series, creates voltage drop)
         │
         ├────────── Sensor Loop ────── GND (panel)
         │
@@ -173,7 +173,7 @@ microcom -p /dev/ttyACM0 -s 115200
 
 ### Sensor Circuit
 
-The Digi-Level system uses capacitive sensors that switch ~2kΩ resistors in parallel when water is detected. The 100Ω series resistor creates a small voltage drop, and the 6.8k/10k divider scales it to ADC range.
+The Digi-Level system uses capacitive sensors that switch ~2kΩ resistors in parallel when water is detected. The 47Ω series resistor creates a small voltage drop, and the 6.8k/10k divider scales it to ADC range.
 
 **Signal is inverted:** Higher ADC = emptier tank.
 
