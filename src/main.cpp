@@ -14,7 +14,7 @@
 #if MQTT_USE_TLS
 #include <WiFiClientSecure.h>
 #endif
-#include <ESPmDNS.h>
+#include <esp_task_wdt.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 
@@ -34,7 +34,6 @@ struct TankConfig {
 struct TankState {
     int rawADC;            // Raw ADC reading
     int level;             // Level percentage (0-100)
-    int lastPublishedLevel;
     bool registered;
     char topicPath[64];    // W/portalId/tank/N path from registration
     int deviceInstance;
@@ -86,7 +85,6 @@ IPAddress mqttServerIP;
 // Timing
 unsigned long lastReadTime = 0;
 unsigned long lastPublishTime = 0;
-unsigned long lastHeartbeatTime = 0;
 unsigned long stateEnteredTime = 0;
 unsigned long lastWiFiAttempt = 0;
 unsigned long lastMQTTAttempt = 0;
@@ -472,8 +470,6 @@ void publishTankViaProxy(int tankIndex) {
     
     DEBUG_PRINTF("Publishing %s: %s\n", topic, payload);
     mqttClient.publish(topic, payload);
-    
-    state.lastPublishedLevel = state.level;
 }
 
 void publishAllTanks() {
@@ -570,12 +566,15 @@ void runStateMachine() {
             
         case STATE_RUNNING:
             if (!wifiIsConnected()) {
+                clearRegistration();
                 changeState(STATE_WIFI_CONNECT);
                 break;
             }
-            
+
             if (!mqttClient.connected()) {
                 clearRegistration();
+                resolveMqttServer();
+                mqttClient.setServer(mqttServerIP, MQTT_PORT);
                 changeState(STATE_MQTT_CONNECT);
                 break;
             }
@@ -679,7 +678,6 @@ void setup() {
     for (int i = 0; i < TANK_COUNT; i++) {
         tankStates[i].rawADC = 0;
         tankStates[i].level = 0;
-        tankStates[i].lastPublishedLevel = -1;
         tankStates[i].registered = false;
         tankStates[i].topicPath[0] = '\0';
         tankStates[i].deviceInstance = 0;
@@ -689,13 +687,23 @@ void setup() {
     adcSetup();
     wifiSetup();
     mqttSetup();
-    
+
+    // Hardware watchdog — resets device if loop() stalls
+    esp_task_wdt_config_t wdtConfig = {
+        .timeout_ms = WDT_TIMEOUT_S * 1000,
+        .idle_core_mask = 0,
+        .trigger_panic = true,
+    };
+    esp_task_wdt_reconfigure(&wdtConfig);
+    esp_task_wdt_add(NULL);
+
     DEBUG_PRINTLN("Setup complete, starting state machine");
 }
 
 void loop() {
     unsigned long now = millis();
-    
+    esp_task_wdt_reset();
+
     // Always process MQTT messages
     if (mqttClient.connected()) {
         mqttClient.loop();

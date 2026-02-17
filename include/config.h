@@ -38,13 +38,12 @@
 // ============================================================================
 #define CLIENT_ID "tanksensor"
 #define DEVICE_VERSION "v1.0.0"
+#define MDNS_HOSTNAME "dusa"
 
 // ============================================================================
 // ADC Configuration
 // ============================================================================
 #define ADC_RESOLUTION 12              // 12-bit ADC (0-4095)
-#define ADC_MAX 4095
-#define ADC_VREF 3.3f
 
 // ADC reading parameters
 #define ADC_SAMPLES 64                 // Number of samples to average
@@ -63,7 +62,6 @@
 // ============================================================================
 #define READ_INTERVAL_MS 5000          // Read ADC every 5 seconds
 #define PUBLISH_INTERVAL_MS 30000      // Publish to MQTT every 30 seconds
-#define HEARTBEAT_INTERVAL_MS 60000    // Keepalive every 60 seconds
 
 // Connection timeouts
 #define WIFI_CONNECT_TIMEOUT_MS 30000  // WiFi connection timeout
@@ -73,6 +71,9 @@
 // Reconnection delays
 #define WIFI_RECONNECT_DELAY_MS 5000   // Delay between WiFi reconnect attempts
 #define MQTT_RECONNECT_DELAY_MS 2000   // Delay between MQTT reconnect attempts
+
+// Watchdog
+#define WDT_TIMEOUT_S 30              // Hardware watchdog timeout (seconds)
 
 // ============================================================================
 // Pin Assignments (XIAO ESP32-S3)
