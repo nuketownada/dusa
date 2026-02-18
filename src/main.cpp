@@ -14,6 +14,9 @@
 #if MQTT_USE_TLS
 #include <WiFiClientSecure.h>
 #endif
+#include <ESPmDNS.h>
+#include <WebServer.h>
+#include <Update.h>
 #include <esp_task_wdt.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
@@ -76,6 +79,8 @@ PubSubClient mqttClient(wifiClient);
 
 TankState tankStates[TANK_COUNT];
 DeviceState deviceState = STATE_INIT;
+WebServer otaServer(OTA_PORT);
+bool otaInitialized = false;
 
 char portalId[32] = "";
 bool allTanksRegistered = false;
@@ -274,6 +279,49 @@ bool resolveMqttServer() {
     
     DEBUG_PRINTF("Failed to resolve %s\n", MQTT_SERVER);
     return false;
+}
+
+// ============================================================================
+// OTA Functions
+// ============================================================================
+
+void otaSetup() {
+    if (otaInitialized) return;
+
+    MDNS.begin(MDNS_HOSTNAME);
+
+    otaServer.on("/update", HTTP_POST, []() {
+        bool ok = !Update.hasError();
+        otaServer.sendHeader("Connection", "close");
+        otaServer.send(ok ? 200 : 500, "text/plain", ok ? "OK\n" : "FAIL\n");
+        if (ok) {
+            delay(500);
+            ESP.restart();
+        }
+    }, []() {
+        HTTPUpload& upload = otaServer.upload();
+        if (upload.status == UPLOAD_FILE_START) {
+            DEBUG_PRINTF("OTA update: %s\n", upload.filename.c_str());
+            if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+                DEBUG_PRINTF("OTA begin failed: %s\n", Update.errorString());
+            }
+        } else if (upload.status == UPLOAD_FILE_WRITE) {
+            esp_task_wdt_reset();
+            if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
+                DEBUG_PRINTF("OTA write failed: %s\n", Update.errorString());
+            }
+        } else if (upload.status == UPLOAD_FILE_END) {
+            if (Update.end(true)) {
+                DEBUG_PRINTF("OTA complete: %u bytes\n", upload.totalSize);
+            } else {
+                DEBUG_PRINTF("OTA end failed: %s\n", Update.errorString());
+            }
+        }
+    });
+
+    otaServer.begin();
+    otaInitialized = true;
+    DEBUG_PRINTF("OTA ready: http://%s.local/update\n", MDNS_HOSTNAME);
 }
 
 // ============================================================================
@@ -503,7 +551,8 @@ void runStateMachine() {
         case STATE_WIFI_CONNECT:
             if (wifiIsConnected()) {
                 DEBUG_PRINTF("WiFi connected, IP: %s\n", WiFi.localIP().toString().c_str());
-                
+                otaSetup();
+
                 // Resolve MQTT server hostname (supports mDNS .local names)
                 if (resolveMqttServer()) {
                     mqttClient.setServer(mqttServerIP, MQTT_PORT);
@@ -703,6 +752,7 @@ void setup() {
 void loop() {
     unsigned long now = millis();
     esp_task_wdt_reset();
+    otaServer.handleClient();
 
     // Always process MQTT messages
     if (mqttClient.connected()) {

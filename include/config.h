@@ -39,6 +39,7 @@
 #define CLIENT_ID "tanksensor"
 #define DEVICE_VERSION "v1.0.0"
 #define MDNS_HOSTNAME "dusa"
+#define OTA_PORT 80
 
 // ============================================================================
 // ADC Configuration
