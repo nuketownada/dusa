@@ -37,7 +37,7 @@
 // Device Identity
 // ============================================================================
 #define CLIENT_ID "tanksensor"
-#define DEVICE_VERSION "v1.0.0"
+#define DEVICE_VERSION "v2.0.0"
 #define MDNS_HOSTNAME "dusa"
 #define OTA_PORT 80
 
