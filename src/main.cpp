@@ -300,6 +300,23 @@ void otaSetup() {
 
     MDNS.begin(MDNS_HOSTNAME);
 
+    otaServer.on("/", HTTP_GET, []() {
+        otaServer.send(200, "text/html",
+            "<html><head><title>Dusa OTA</title></head><body>"
+            "<h1>Dusa OTA Update</h1>"
+            "<p>Version: " DEVICE_VERSION "</p>"
+            "<form method='POST' action='/update' enctype='multipart/form-data'>"
+            "<input type='file' name='firmware' accept='.bin'><br><br>"
+            "<input type='submit' value='Upload Firmware'>"
+            "</form></body></html>"
+        );
+    });
+
+    otaServer.on("/version", HTTP_GET, []() {
+        otaServer.send(200, "application/json",
+            "{\"version\":\"" DEVICE_VERSION "\",\"client_id\":\"" CLIENT_ID "\"}");
+    });
+
     otaServer.on("/update", HTTP_POST, []() {
         bool ok = !Update.hasError();
         otaServer.sendHeader("Connection", "close");
@@ -326,6 +343,9 @@ void otaSetup() {
             } else {
                 DEBUG_PRINTF("OTA end failed: %s\n", Update.errorString());
             }
+        } else if (upload.status == UPLOAD_FILE_ABORTED) {
+            Update.abort();
+            DEBUG_PRINTLN("OTA aborted");
         }
     });
 
